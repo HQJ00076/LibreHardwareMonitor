@@ -10,6 +10,8 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows.Forms;
 using LibreHardwareMonitor.Hardware;
 using LibreHardwareMonitor.Windows.Forms.Utilities;
@@ -35,7 +37,7 @@ public class SensorNotifyIcon : IDisposable
     {
         _unitManager = unitManager;
         Sensor = sensor;
-        _notifyIcon = new NotifyIconAdv();
+        _notifyIcon = new NotifyIconAdv(CreateTrayGuid(Application.ExecutablePath, sensor.Identifier.ToString()));
 
         Color defaultColor = Color.White;
         if (sensor.SensorType == SensorType.Load || sensor.SensorType == SensorType.Control || sensor.SensorType == SensorType.Level)
@@ -141,6 +143,21 @@ public class SensorNotifyIcon : IDisposable
             _graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             _graphics.SmoothingMode = SmoothingMode.HighQuality;
         }
+    }
+
+    // Windows binds a tray GUID to the executable path. Keep separate installations independent.
+    internal static Guid CreateTrayGuid(string executablePath, string sensorIdentifier)
+    {
+        string key = "LibreHardwareMonitor.Tray\0" + executablePath.ToUpperInvariant() + "\0" + sensorIdentifier;
+        using SHA256 sha = SHA256.Create();
+        byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(key));
+        byte[] bytes = new byte[16];
+        Array.Copy(hash, bytes, bytes.Length);
+
+        // UUID version 8 with the RFC variant, in Guid's little-endian byte layout.
+        bytes[7] = (byte)((bytes[7] & 0x0f) | 0x80);
+        bytes[8] = (byte)((bytes[8] & 0x3f) | 0x80);
+        return new Guid(bytes);
     }
 
     public ISensor Sensor { get; }

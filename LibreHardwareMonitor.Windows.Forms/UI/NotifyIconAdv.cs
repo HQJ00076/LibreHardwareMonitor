@@ -18,12 +18,16 @@ public class NotifyIconAdv : IDisposable
     private readonly NotifyIcon _genericNotifyIcon;
     private readonly NotifyIconWindowsImplementation _windowsNotifyIcon;
 
-    public NotifyIconAdv()
+    public NotifyIconAdv() : this(Guid.Empty)
+    {
+    }
+
+    internal NotifyIconAdv(Guid iconGuid)
     {
         if (Environment.OSVersion.Platform == PlatformID.MacOSX || Environment.OSVersion.Platform == PlatformID.Unix)
             _genericNotifyIcon = new NotifyIcon();
         else
-            _windowsNotifyIcon = new NotifyIconWindowsImplementation();
+            _windowsNotifyIcon = new NotifyIconWindowsImplementation(iconGuid);
     }
 
     public event EventHandler BalloonTipClicked
@@ -371,6 +375,7 @@ public class NotifyIconAdv : IDisposable
         private Icon _icon;
         private string _text = "";
         private readonly int _id;
+        private readonly Guid _iconGuid;
         private bool _created;
         private NotifyIconNativeWindow _window;
         private bool _doubleClickDown;
@@ -448,7 +453,7 @@ public class NotifyIconAdv : IDisposable
             }
         }
 
-        public NotifyIconWindowsImplementation()
+        public NotifyIconWindowsImplementation(Guid iconGuid)
         {
             BalloonTipText = "";
             BalloonTipTitle = "";
@@ -459,6 +464,7 @@ public class NotifyIconAdv : IDisposable
                                                                                               null, new[] { typeof(int) }, null);
 
             _id = ++_nextId;
+            _iconGuid = iconGuid;
             _window = new NotifyIconNativeWindow(this);
             UpdateNotifyIcon(_visible);
         }
@@ -506,13 +512,12 @@ public class NotifyIconAdv : IDisposable
 
             if (_created)
             {
-                NativeMethods.NotifyIconData data = new NativeMethods.NotifyIconData();
+                NativeMethods.NotifyIconData data = new NativeMethods.NotifyIconData(_iconGuid, NativeMethods.NotifyIconDataFlags.Info);
                 if (_window.Handle == IntPtr.Zero)
                     _window.CreateHandle(new CreateParams());
 
                 data.Window = _window.Handle;
                 data.ID = _id;
-                data.Flags = NativeMethods.NotifyIconDataFlags.Info;
                 data.TimeoutOrVersion = timeout;
                 data.InfoTitle = tipTitle;
                 data.Info = tipText;
@@ -545,7 +550,10 @@ public class NotifyIconAdv : IDisposable
             {
                 _window.LockReference(showNotifyIcon);
 
-                NativeMethods.NotifyIconData data = new NativeMethods.NotifyIconData { CallbackMessage = WM_TRAYMOUSEMESSAGE, Flags = NativeMethods.NotifyIconDataFlags.Message };
+                NativeMethods.NotifyIconData data = new NativeMethods.NotifyIconData(_iconGuid, NativeMethods.NotifyIconDataFlags.Message)
+                {
+                    CallbackMessage = WM_TRAYMOUSEMESSAGE
+                };
 
                 if (showNotifyIcon && _window.Handle == IntPtr.Zero)
                     _window.CreateHandle(new CreateParams());
@@ -806,7 +814,8 @@ public class NotifyIconAdv : IDisposable
                 Icon = 0x2,
                 Tip = 0x4,
                 State = 0x8,
-                Info = 0x10
+                Info = 0x10,
+                Guid = 0x20
             }
 
             [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
@@ -828,6 +837,16 @@ public class NotifyIconAdv : IDisposable
                 [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
                 public string InfoTitle;
                 public int InfoFlags;
+                public Guid GuidItem;
+                public IntPtr BalloonIcon;
+
+                public NotifyIconData(Guid iconGuid, NotifyIconDataFlags flags)
+                {
+                    GuidItem = iconGuid;
+                    Flags = flags;
+                    if (iconGuid != Guid.Empty)
+                        Flags |= NotifyIconDataFlags.Guid;
+                }
             }
 
             public enum NotifyIconMessage : int
