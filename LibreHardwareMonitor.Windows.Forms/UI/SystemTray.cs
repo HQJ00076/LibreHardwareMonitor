@@ -133,6 +133,7 @@ public class SystemTray : IDisposable
         {
             _settings.Remove(new Identifier(sensor.Identifier, "tray").ToString());
             _settings.Remove(new Identifier(sensor.Identifier, "traycolor").ToString());
+            _settings.Remove(new Identifier(sensor.Identifier, "traylabel").ToString());
         }
         SensorNotifyIcon instance = null;
         foreach (SensorNotifyIcon icon in _sensorList)

@@ -29,6 +29,7 @@ public class SensorNotifyIcon : IDisposable
     private readonly Pen _pen;
     private readonly Font _font;
     private readonly Font _smallFont;
+    private string _temperatureLabel;
 
     public SensorNotifyIcon(SystemTray sensorSystemTray, ISensor sensor, PersistentSettings settings, UnitManager unitManager)
     {
@@ -69,6 +70,28 @@ public class SensorNotifyIcon : IDisposable
             }
         };
         contextMenuStrip.Items.Add(colorItem);
+        if (sensor.SensorType == SensorType.Temperature)
+        {
+            string key = new Identifier(sensor.Identifier, "traylabel").ToString();
+            _temperatureLabel = settings.GetValue(key, "Auto");
+            ToolStripMenuItem labels = new("Temperature Label");
+            foreach (string option in new[] { "Auto", "CPU", "GPU", "SYS", "None" })
+            {
+                ToolStripMenuItem item = new(option) { Checked = option == _temperatureLabel };
+                item.Click += delegate
+                {
+                    _temperatureLabel = option;
+                    settings.SetValue(key, option);
+                    foreach (ToolStripMenuItem choice in labels.DropDownItems)
+                        choice.Checked = choice == item;
+
+                    Update();
+                };
+                labels.DropDownItems.Add(item);
+            }
+
+            contextMenuStrip.Items.Add(labels);
+        }
         contextMenuStrip.Items.Add(new ToolStripSeparator());
         ToolStripItem exitItem = new ToolStripMenuItem("Exit");
         exitItem.Click += delegate
@@ -193,6 +216,53 @@ public class SensorNotifyIcon : IDisposable
         }
     }
 
+    private string GetTemperatureLabel()
+    {
+        if (_temperatureLabel is "CPU" or "GPU" or "SYS")
+            return _temperatureLabel;
+
+        if (_temperatureLabel != "Auto")
+            return null;
+
+        switch (Sensor.Hardware.HardwareType)
+        {
+            case HardwareType.Cpu:
+                return "CPU";
+            case HardwareType.GpuNvidia:
+            case HardwareType.GpuAmd:
+            case HardwareType.GpuIntel:
+                return "GPU";
+            case HardwareType.Motherboard:
+            case HardwareType.SuperIO:
+            case HardwareType.EmbeddedController:
+                // Board controllers can report both CPU and GPU temperatures.
+                string name = Sensor.Name;
+                if (name.IndexOf("GPU", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "GPU";
+                if (name.IndexOf("CPU", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "CPU";
+
+                return "SYS";
+            default:
+                return null;
+        }
+    }
+
+    private void DrawTemperatureLine(string text, int top, int height)
+    {
+        // Fit the actual glyphs without font padding, even for three-digit Fahrenheit values.
+        using GraphicsPath path = new();
+        path.AddString(text, _font.FontFamily, (int)FontStyle.Bold, 32, Point.Empty, StringFormat.GenericTypographic);
+        RectangleF bounds = path.GetBounds();
+        float scaleY = text == "-" ? height / 24f : height / bounds.Height;
+        float scaleX = Math.Min(scaleY * 1.25f, _bitmap.Width / bounds.Width);
+        using Matrix transform = new(scaleX, 0, 0, scaleY,
+            (_bitmap.Width - bounds.Width * scaleX) / 2 - bounds.X * scaleX,
+            top + (height - bounds.Height * scaleY) / 2 - bounds.Y * scaleY);
+        path.Transform(transform);
+        _graphics.FillPath(Brushes.White, path);
+    }
+
     private Icon CreateTransparentIcon()
     {
         string text = GetString();
@@ -203,9 +273,21 @@ public class SensorNotifyIcon : IDisposable
         bool small = count > 2;
 
         _graphics.Clear(Color.Black);
-        Rectangle bounds = new Rectangle(Point.Empty, _bitmap.Size);
-        TextRenderer.DrawText(_graphics, text, small ? _smallFont : _font,
-            bounds, Color.White, Color.Black, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        string label = GetTemperatureLabel();
+        if (label != null)
+        {
+            _graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            int labelHeight = _bitmap.Height * 3 / 8;
+            int valueHeight = _bitmap.Height * 9 / 16;
+            DrawTemperatureLine(label, 0, labelHeight);
+            DrawTemperatureLine(text, _bitmap.Height - valueHeight, valueHeight);
+        }
+        else
+        {
+            Rectangle bounds = new Rectangle(Point.Empty, _bitmap.Size);
+            TextRenderer.DrawText(_graphics, text, small ? _smallFont : _font,
+                bounds, Color.White, Color.Black, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
         
         BitmapData data = _bitmap.LockBits(
             new Rectangle(0, 0, _bitmap.Width, _bitmap.Height),
