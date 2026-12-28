@@ -5,6 +5,7 @@
 // All Rights Reserved.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Windows.Forms;
 using LibreHardwareMonitor.Hardware;
@@ -18,6 +19,10 @@ public class SystemTray : IDisposable
     private readonly PersistentSettings _settings;
     private readonly UnitManager _unitManager;
     private readonly List<SensorNotifyIcon> _sensorList = new List<SensorNotifyIcon>();
+    private readonly ConcurrentQueue<(ISensor Sensor, bool Added)> _pendingChanges = new();
+    private readonly int _uiThreadId = Environment.CurrentManagedThreadId;
+    private bool _updating;
+    private bool _disposed;
     private bool _mainIconEnabled;
     private readonly NotifyIconAdv _mainIcon;
 
@@ -80,18 +85,27 @@ public class SystemTray : IDisposable
 
     private void SensorAdded(ISensor sensor)
     {
-        if (_settings.GetValue(new Identifier(sensor.Identifier, "tray").ToString(), false))
-            Add(sensor, false);
+        QueueSensorChange(sensor, true);
     }
 
     private void SensorRemoved(ISensor sensor)
     {
-        if (Contains(sensor))
-            Remove(sensor, false);
+        QueueSensorChange(sensor, false);
+    }
+
+    private void QueueSensorChange(ISensor sensor, bool added)
+    {
+        // Hardware events can arrive from the background updater or during a tray redraw.
+        _pendingChanges.Enqueue((sensor, added));
+        if (Environment.CurrentManagedThreadId == _uiThreadId && !_updating && !_disposed)
+            UpdateTray(false);
     }
 
     public void Dispose()
     {
+        _computer.HardwareAdded -= HardwareAdded;
+        _computer.HardwareRemoved -= HardwareRemoved;
+        _disposed = true;
         foreach (SensorNotifyIcon icon in _sensorList)
             icon.Dispose();
         _mainIcon.Dispose();
@@ -99,8 +113,33 @@ public class SystemTray : IDisposable
 
     public void Redraw()
     {
-        foreach (SensorNotifyIcon icon in _sensorList)
-            icon.Update();
+        if (!_updating && !_disposed)
+            UpdateTray(true);
+    }
+
+    private void UpdateTray(bool redraw)
+    {
+        _updating = true;
+        try
+        {
+            while (_pendingChanges.TryDequeue(out var change))
+            {
+                if (!change.Added)
+                    Remove(change.Sensor, false);
+                else if (_settings.GetValue(new Identifier(change.Sensor.Identifier, "tray").ToString(), false))
+                    Add(change.Sensor, false);
+            }
+
+            if (redraw)
+            {
+                foreach (SensorNotifyIcon icon in _sensorList)
+                    icon.Update();
+            }
+        }
+        finally
+        {
+            _updating = false;
+        }
     }
 
     public bool Contains(ISensor sensor)
